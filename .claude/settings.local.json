@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell($env:I_MPI_FABRICS = \"shm\"; $env:FI_PROVIDER = \"tcp\"; & \"C:\\\\Users\\\\alexb\\\\miniconda3\\\\envs\\\\nonlocalpde-ext\\\\python.exe\" -u \"C:\\\\Users\\\\alexb\\\\AppData\\\\Local\\\\Temp\\\\test_mesh.py\")"
+    ]
+  }
+}

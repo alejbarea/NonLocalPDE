@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Build artifacts
+build/
+dist/
+*.so
+
+# IDE
+.vscode/
+.idea/
+
+# Generated artifacts from demo/benchmark runs
+strang_splitting_output/
+strang_splitting_*.png
+examples/**/*_output/
+examples/**/*_demo_output*
+examples/mass_stiffness_demo_output.png
+*.mp4
+
+# OS
+.DS_Store
+Thumbs.db

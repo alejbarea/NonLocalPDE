@@ -1,0 +1,548 @@
+\documentclass[11pt,a4paper]{article}
+
+% ------------------------------------------------------------
+%  Packages
+% ------------------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage[colorlinks=true,linkcolor=teal,urlcolor=teal,citecolor=teal]{hyperref}
+\usepackage{fancyhdr}
+\usepackage{caption}
+
+% ------------------------------------------------------------
+%  Macros
+% ------------------------------------------------------------
+\newcommand{\pkg}{\textsc{NonLocalPDE}}
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\KK}{K}
+\newcommand{\MM}{M}
+\newcommand{\AA}{A}
+\newcommand{\II}{I}
+
+% ------------------------------------------------------------
+%  Listings style for Python
+% ------------------------------------------------------------
+\definecolor{codebg}{RGB}{248,248,242}
+\definecolor{kw}{RGB}{0,90,160}
+\definecolor{str}{RGB}{160,30,30}
+\definecolor{cmt}{RGB}{90,110,110}
+
+\lstdefinestyle{py}{
+    language=Python,
+    backgroundcolor=\color{codebg},
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\color{kw}\bfseries,
+    stringstyle=\color{str},
+    commentstyle=\color{cmt}\itshape,
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    stepnumber=1,
+    numbersep=8pt,
+    frame=single,
+    framerule=0.3pt,
+    rulecolor=\color{gray!50},
+    showstringspaces=false,
+    breaklines=true,
+    breakatwhitespace=true,
+    captionpos=b,
+    tabsize=4,
+    aboveskip=8pt,
+    belowskip=8pt,
+}
+
+% Headers
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\textsc{\pkg{} -- User Documentation}}
+\fancyhead[R]{\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+% Section spacing tweaks for compact 8-page layout
+\titlespacing*{\section}{0pt}{1.1\baselineskip}{0.5\baselineskip}
+\titlespacing*{\subsection}{0pt}{0.8\baselineskip}{0.3\baselineskip}
+
+% ------------------------------------------------------------
+%  Title
+% ------------------------------------------------------------
+\title{
+    \vspace{-1.5cm}
+    \textsc{\pkg} \\[0.4em]
+    \large A Python package for nonlocal PDEs with multi-component\\transitions and FMM-accelerated assembly\\[1.4em]
+    {\normalsize User documentation}
+}
+\author{\small Alejandro Barea \\ \small \texttt{alexbarea2@gmail.com}}
+\date{\small \today}
+
+% ------------------------------------------------------------
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}
+\noindent
+\pkg{} is a self-contained Python package for assembling and integrating
+nonlocal partial differential equations of the form
+$\partial_t f_i = \KK_i \ast \left(\sum_k f_k\right) + \sum_{j \neq i} \big(\lambda_{ij}\, f_j - \lambda_{ji}\, f_i\big)$
+on 2D triangular meshes. It offers a from-scratch P1 finite-element layer,
+three Fast Multipole Method (FMM) acceleration strategies for the
+convolution stiffness matrix, Backward-Euler and Strang-splitting time
+integrators, and a flexible \code{TransitionRates} class supporting
+constant, time-, and space-dependent rate fields. The package depends
+only on \code{numpy}, \code{scipy}, \code{triangle}, and
+\code{matplotlib}; no FEniCS / Firedrake installation is required.
+\end{abstract}
+
+\vspace{1em}
+\hrule
+\tableofcontents
+\hrule
+\vspace{1em}
+
+% ============================================================
+\section{Introduction and purpose}
+% ============================================================
+\pkg{} targets a research workflow that off-the-shelf finite-element
+libraries do not naturally support: coupled multi-component nonlocal
+PDEs of the form
+\begin{equation}
+    \partial_t f_i(x, t) \;=\; \underbrace{\int_{\Omega} \KK_i(x - y)\, \sum_k f_k(y, t)\, dy}_{\text{nonlocal transport}}
+    \;+\; \underbrace{\sum_{j \neq i}\bigl(\lambda_{ij}(x, t)\, f_j - \lambda_{ji}(x, t)\, f_i\bigr)}_{\text{component switching}},
+    \qquad i = 0, \ldots, m{-}1,
+    \label{eq:model}
+\end{equation}
+where $\KK_i$ is a (possibly distinct per component) convolution kernel
+and $\lambda_{ij}$ are transition rates between components. Equation
+\eqref{eq:model} arises in mathematical biology (phenotype-switching
+populations), peridynamics, and nonlocal diffusion theory; standard FEM
+packages handle the local part of the right-hand side easily, but not
+the convolution operator $\KK_i \ast \sum_k f_k$.
+
+\paragraph{Design goals.}
+\begin{itemize}[leftmargin=*, itemsep=2pt, topsep=2pt]
+    \item \textbf{Self-contained.} No FEM library dependency: P1 basis,
+        Witherden--Vincent quadrature, Jacobians and all assembly
+        routines are written from scratch on top of \code{numpy} and
+        \code{scipy.sparse}.
+    \item \textbf{Composable.} Each capability (mesh, basis, assembly,
+        time stepping) is an independent public class or function so
+        users can mix them with their own pre-/post-processing.
+    \item \textbf{Validated.} 112 unit tests, machine-precision
+        cross-checks against \code{scipy.integrate.solve\_ivp},
+        \code{scipy.linalg.expm}, \code{scikit-fem}, and \code{pyfmmlib}
+        (see \texttt{examples/validation/} and \texttt{examples/comparison/}).
+    \item \textbf{Practical.} Three FMM variants for large meshes; an
+        adaptive Backward-Euler stepper for stiff transients.
+\end{itemize}
+
+\paragraph{Installation.}
+\begin{lstlisting}[style=py]
+git clone <repository-url>
+cd NonLocalPDE
+pip install -e .          # runtime dependencies (numpy, scipy, triangle, matplotlib)
+pip install -e ".[dev]"   # optional: pytest for the test suite
+\end{lstlisting}
+
+\paragraph{Quick start.}
+The following snippet assembles the nonlocal stiffness matrix for a
+Gaussian convolution kernel on the unit square and prints its shape:
+\begin{lstlisting}[style=py]
+import numpy as np
+from nonlocalpde import generate_mesh, TriangleMesh, P1Space, assemble_convolution_matrix
+
+mesh = TriangleMesh(generate_mesh([[0,0],[1,0],[1,1],[0,1]], max_area=0.01))
+fe   = P1Space(mesh)
+
+sigma = 0.15
+K = lambda dx, dy: np.exp(-(dx*dx + dy*dy) / (2*sigma**2)) / (2*np.pi*sigma**2)
+
+A = assemble_convolution_matrix(fe, K, quadrature_order=3)
+print(A.shape, A.nnz)     # (88, 88) 7658
+\end{lstlisting}
+
+% ============================================================
+\section{Package architecture}
+% ============================================================
+The package is organised in two top-level submodules. The root
+\code{nonlocalpde} module exposes everything a typical user needs;
+\code{nonlocalpde.fe} re-exports the finite-element primitives and the
+FMM-accelerated assembly variants.
+
+\subsection{Module layout}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.31\textwidth}p{0.62\textwidth}@{}}
+\toprule
+\textbf{Module} & \textbf{Contents} \\
+\midrule
+\code{nonlocalpde}                          & Top-level public API (re-exports).                                          \\
+\code{nonlocalpde.transition\_rates}        & \code{TransitionRates} -- constant / time / spatial rate fields.             \\
+\code{nonlocalpde.time\_stepping}           & \code{TimeStepper}, \code{StrangSplittingScheme}, \code{AdaptiveTimeStepper}.\\
+\code{nonlocalpde.fe.mesh}                  & \code{generate\_mesh} (wraps \code{triangle}), \code{TriangleMesh}.          \\
+\code{nonlocalpde.fe.reference\_element}    & \code{ReferenceTriangle} -- basis values, Witherden--Vincent quadrature.     \\
+\code{nonlocalpde.fe.fe\_space}             & \code{P1Space} -- DOF mapping, Jacobians, coordinate transforms.             \\
+\code{nonlocalpde.fe.assembly}              & Base assembly routines for $\MM$, $\MM_w$, $\MM_{nl}$, $\AA$, $T$.            \\
+\code{nonlocalpde.fe.assembly\_fmm}         & FMM variant: centroid far-field approximation, no cache.                     \\
+\code{nonlocalpde.fe.assembly\_fmm\_fast}   & FMM variant: precomputed basis-product integral cache.                       \\
+\code{nonlocalpde.fe.assembly\_fmm\_optimized} & FMM variant: lightweight, computes far-field on the fly.                  \\
+\code{nonlocalpde.fe.\_assembly\_core}      & Private scaffold shared by all five assembly variants.                       \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Main public functions and classes}
+
+\paragraph{Mesh and finite-element space.}
+\begin{itemize}[leftmargin=*, itemsep=1pt, topsep=2pt]
+    \item \code{generate\_mesh(points, segments=None, max\_area=None)} --
+          quality-constrained Delaunay triangulation via Shewchuk's
+          \code{triangle} library.
+    \item \code{TriangleMesh(tri\_output)} -- wraps a triangulation
+          dictionary into a structured object exposing
+          \code{vertices}, \code{elements}, \code{get\_boundary\_edges()}.
+    \item \code{ReferenceTriangle} -- static methods
+          \code{basis(xi, eta)}, \code{grad\_basis\_matrix()},
+          \code{quadrature\_points\_weights(order)} for orders 1, 3, 7.
+    \item \code{P1Space(mesh)} -- DOF indexing, element Jacobians,
+          reference $\leftrightarrow$ physical coordinate maps,
+          \code{eval\_basis\_at\_quadrature(elem, order)}.
+\end{itemize}
+
+\paragraph{Matrix assembly.}
+\begin{itemize}[leftmargin=*, itemsep=1pt, topsep=2pt]
+    \item \code{assemble\_mass\_matrix(fe, quadrature\_order=3)} --
+          $\MM_{ij} = \int \varphi_i \varphi_j$.
+    \item \code{assemble\_mass\_matrix\_weighted(fe, weight\_func, quadrature\_order=3)} --
+          $\MM^w_{ij} = \int w(x)\, \varphi_i \varphi_j$ for an
+          inhomogeneous density field.
+    \item \code{assemble\_nonlocal\_mass\_matrix(fe, quadrature\_order=3)} --
+          $\MM^{nl}_{ij} = \iint \varphi_i(x) \varphi_j(y)$, the
+          $\KK = 1$ limit of the convolution operator.
+    \item \code{assemble\_convolution\_matrix(fe, kernel, quadrature\_order=3)} --
+          $\AA_{ij} = \iint \varphi_i(x)\, \KK(x{-}y)\, \varphi_j(y)$,
+          exact double-element quadrature.
+    \item \code{assemble\_convolution\_matrix\_fmm\{,\_fast,\_optimized\}(fe, kernel, quadrature\_order=3, cutoff\_multiplier=2.5)} --
+          three FMM accelerations sharing the same near-/far-field split;
+          identical results, different memory profiles.
+    \item \code{assemble\_transition\_matrix(fe, lambda\_matrix, constant=True, quadrature\_order=3)} --
+          block transition operator $T = \Lambda \otimes \MM$ (constant
+          $\Lambda$) or its spatially-varying generalisation.
+\end{itemize}
+
+\paragraph{Transition rates.}
+The \code{TransitionRates(num\_functions, lambda\_values)} class accepts
+each $\lambda_{ij}$ entry as one of four input modes detected from the
+callable's signature:
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Mode & Input type & Example \\
+\midrule
+Constant       & \code{float}                       & \code{\{(0,1): 0.3\}} \\
+Time-dependent & \code{callable(t)}                 & \code{lambda t: 0.5*np.exp(-2*t)} \\
+Spatial        & \code{callable(x, y)}              & \code{lambda x, y: np.exp(-(x-0.5)**2)} \\
+Spatio-temporal& \code{callable(x, y, t)}           & \code{lambda x, y, t: 0.5*np.exp(-t)*g(x,y)} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+The class exposes \code{get\_lambda(i, j, x=None, y=None, t=None)} and
+\code{get\_transition\_matrix(x\_coords, y\_coords, t)} returning either
+an $(m, m)$ matrix (constant / time-only) or an $(N, m, m)$ field
+(spatially varying).
+
+\paragraph{Time integration.}
+\begin{itemize}[leftmargin=*, itemsep=1pt, topsep=2pt]
+    \item \code{TimeStepper(fe, kernel\_funcs, dt, t\_end, initial\_condition\_funcs, transition\_rates=None)} --
+          Backward Euler for single- or multi-component systems.
+          When \code{transition\_rates.is\_constant()} is \code{True}
+          the scheme automatically routes through
+          \code{StrangSplittingScheme}; otherwise it stays in plain BE
+          and re-assembles $T(t)$ each step.
+    \item \code{StrangSplittingScheme(fe, M\_block, A\_block, Lambda, dt, num\_functions)} --
+          composes the exact convolution propagator
+          $\exp(\Delta t\, \MM_{\text{block}}^{-1}\, \AA_{\text{block}})$
+          and the exact transition half-step
+          $\exp(\frac{\Delta t}{2}\, \Lambda)$ applied blockwise to each
+          DOF.
+    \item \code{AdaptiveTimeStepper(..., atol=1e-4, rtol=1e-3, dt\_min, dt\_max, factor\_safe=0.9)} --
+          Richardson extrapolation drives step-size adaptation. Records
+          \code{dt\_history}, \code{error\_history},
+          \code{num\_accepted\_steps}, \code{num\_rejected\_steps}.
+\end{itemize}
+
+% ============================================================
+\section{Dependencies}
+% ============================================================
+
+\paragraph{Runtime requirements.} All declared in
+\code{pyproject.toml}:
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Package        & Pinned version range & Purpose \\
+\midrule
+\code{python}      & $\geq$ 3.12           & language runtime                            \\
+\code{numpy}       & $\geq$ 2.0            & dense linear algebra, array machinery       \\
+\code{scipy}       & $\geq$ 1.13           & sparse matrices, LU factorisation, ODE refs \\
+\code{triangle}    & $\geq$ 20230923       & mesh generation backend                     \\
+\code{matplotlib}  & $\geq$ 3.9            & visualisation helpers in the example scripts \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Development extras.} Installed by
+\code{pip install -e ".[dev]"}:
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Package        & Pinned version range & Purpose \\
+\midrule
+\code{pytest}      & $\geq$ 8.0           & test runner for \texttt{tests/}              \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Validation-only dependencies.} The
+\texttt{examples/validation/} and \texttt{examples/comparison/} suites
+add the following packages \emph{only} for cross-checking. They are not
+required to use \pkg{} itself:
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Package        & Purpose & Notes \\
+\midrule
+\code{scikit-fem}  & FEM cross-validation (mass matrix, heat equation)   & pure-Python, pip-installable     \\
+\code{pyfmmlib}    & 2D Laplace FMM ground truth for the convolution     & needs Fortran compiler           \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Tested platforms.} Linux x86\_64, Windows 11 (with the
+\code{triangle} wheel from PyPI). Python 3.12 is the development
+target.
+
+% ============================================================
+\section{Use cases}
+% ============================================================
+Four representative workflows. Each follows the same shape: build a
+mesh, choose kernel(s) and ICs, configure the time stepper, run, then
+post-process or plot.
+
+\subsection{Use case 1 -- Convolution stiffness on a unit square}
+
+Assemble the nonlocal stiffness matrix $\AA$ for a Gaussian kernel and
+compare its sparsity against the local mass matrix.
+\begin{lstlisting}[style=py, caption={\code{usecase\_01\_assembly.py} -- inspecting a single matrix.}]
+import numpy as np
+from nonlocalpde import (
+    generate_mesh, TriangleMesh, P1Space,
+    assemble_mass_matrix, assemble_convolution_matrix,
+)
+
+mesh = TriangleMesh(generate_mesh([[0,0],[1,0],[1,1],[0,1]], max_area=0.005))
+fe   = P1Space(mesh)
+
+K = lambda dx, dy: np.exp(-(dx*dx + dy*dy) / 0.045) / (2*np.pi*0.15**2)
+
+M = assemble_mass_matrix(fe, quadrature_order=3)
+A = assemble_convolution_matrix(fe, K, quadrature_order=3)
+
+print(f"M: shape={M.shape}, nnz={M.nnz}, sparsity={100*(1-M.nnz/M.shape[0]**2):.1f}%")
+print(f"A: shape={A.shape}, nnz={A.nnz}, sparsity={100*(1-A.nnz/A.shape[0]**2):.1f}%")
+\end{lstlisting}
+A representative run on a mesh of 525 elements and 289 DOFs reports
+$\MM$ with 93\% sparsity, while $\AA$ has only 1\% sparsity --- the
+convolution kernel reaches across the whole domain. Switching the
+kernel to a compact one (e.g.~Wendland) restores sparsity.
+
+\subsection{Use case 2 -- Single-component time evolution}
+
+Solve $\MM\, \dot u = \AA\, u$ from a concentrated Gaussian initial
+condition. The kernel is positive-definite, so the model is
+non-dissipative; mass grows over time.
+\begin{lstlisting}[style=py, caption={\code{usecase\_02\_single\_component.py} -- Backward-Euler evolution.}]
+import numpy as np
+from nonlocalpde import generate_mesh, TriangleMesh, P1Space, TimeStepper
+
+mesh = TriangleMesh(generate_mesh([[0,0],[1,0],[1,1],[0,1]], max_area=0.003))
+fe   = P1Space(mesh)
+
+K  = lambda dx, dy: np.exp(-(dx*dx + dy*dy)/0.045) / (2*np.pi*0.15**2)
+ic = lambda x, y:   np.exp(-((x-0.3)**2 + (y-0.3)**2)/0.01)
+
+stepper = TimeStepper(
+    fe, kernel_func=K, dt=0.005, t_end=0.3,
+    initial_condition_func=ic, verbose=False,
+)
+stepper.solve()
+u_final = stepper.get_current_solution()
+print("total mass growth:", u_final.sum() / stepper.solution_history[0][1].sum())
+\end{lstlisting}
+On a 525-element mesh the total mass at $t = 0.3$ is roughly $1.33\times$
+the initial mass --- consistent with the operator being positive-definite
+(no $(u(y)-u(x))$ self-subtraction term).
+
+\subsection{Use case 3 -- Two-component coupled system with Strang splitting}
+
+Two components with distinct kernels ($\sigma = 0.15$ and $\sigma = 0.40$)
+and constant transition rates. Because the rates are constant,
+\code{TimeStepper} automatically uses Strang splitting with exact
+substep propagators; the result is cross-checked against
+\code{scipy.integrate.solve\_ivp}.
+\begin{lstlisting}[style=py, caption={\code{usecase\_03\_coupled\_strang.py} -- multi-component Strang composition.}]
+import numpy as np
+from nonlocalpde import (
+    generate_mesh, TriangleMesh, P1Space,
+    TimeStepper, TransitionRates,
+)
+
+mesh = TriangleMesh(generate_mesh([[0,0],[1,0],[1,1],[0,1]], max_area=0.005))
+fe   = P1Space(mesh)
+
+def kernel(sigma):
+    return lambda dx, dy: np.exp(-(dx*dx + dy*dy)/(2*sigma**2))/(2*np.pi*sigma**2)
+
+trans = TransitionRates(2, {(0, 1): 0.3, (1, 0): 0.7})
+
+stepper = TimeStepper(
+    fe,
+    kernel_funcs=[kernel(0.15), kernel(0.40)],
+    dt=0.005, t_end=0.3,
+    initial_condition_funcs=[
+        lambda x, y: np.exp(-((x-0.3)**2 + (y-0.3)**2)/0.02),
+        lambda x, y: np.exp(-((x-0.7)**2 + (y-0.7)**2)/0.02),
+    ],
+    transition_rates=trans, verbose=False,
+)
+stepper.solve()
+
+u_final = stepper.get_current_solution()
+N = fe.num_dofs
+print(f"final means: f_0 = {u_final[:N].mean():.4f}, f_1 = {u_final[N:].mean():.4f}")
+\end{lstlisting}
+A reference \code{solve\_ivp} (DOP853, \code{rtol=1e-11}) of the same
+$2N$-dimensional semi-discrete system agrees with the Strang trajectory
+to within $4.6 \times 10^{-7}$ maximum relative $L^2$ error.
+
+\subsection{Use case 4 -- Spatially-varying transition rates}
+
+A space-dependent rate $\lambda_{0,1}(x, y) = \gamma\, e^{-r^2/\sigma^2}$
+confines the $f_1 \!\to\! f_0$ conversion to a disc near the centre of
+the domain. Because the rate field is not constant, \code{TimeStepper}
+falls back to Backward Euler and re-assembles the transition matrix per
+step.
+\begin{lstlisting}[style=py, caption={\code{usecase\_04\_spatial\_rates.py} -- localised phenotype switching.}]
+import numpy as np
+from scipy.sparse import bmat
+from scipy.sparse.linalg import splu
+from nonlocalpde import (
+    generate_mesh, TriangleMesh, P1Space, TransitionRates,
+    assemble_mass_matrix, assemble_convolution_matrix, assemble_transition_matrix,
+)
+
+mesh = TriangleMesh(generate_mesh([[0,0],[1,0],[1,1],[0,1]], max_area=0.003))
+fe   = P1Space(mesh)
+N    = fe.num_dofs
+
+trans = TransitionRates(2, {
+    (0, 1): lambda x, y: 0.5 * np.exp(-((x-0.5)**2 + (y-0.5)**2) / 0.012**2),
+    (1, 0): 0.0,
+})
+
+K  = lambda dx, dy: np.exp(-(dx*dx + dy*dy)/0.045) / (2*np.pi*0.15**2)
+M  = assemble_mass_matrix(fe, quadrature_order=3).tocsc()
+A  = assemble_convolution_matrix(fe, K, quadrature_order=3).tocsr()
+A_block = bmat([[A, A], [A, A]], format='csr').tocsc()
+
+verts        = fe.mesh.vertices
+Lambda_field = trans.get_transition_matrix(verts[:, 0], verts[:, 1])
+T = assemble_transition_matrix(fe, Lambda_field, constant=False).tocsc()
+M_block = bmat([[M, None], [None, M]], format='csr').tocsc()
+
+dt, t_end = 0.01, 0.6
+K_step  = (M_block - dt*(A_block + T)).tocsc()
+lu      = splu(K_step)
+u       = np.r_[np.zeros(N), np.ones(N)]
+
+for _ in range(int(round(t_end/dt))):
+    u = lu.solve(M_block @ u)
+
+f0, f1 = u[:N], u[N:]
+print(f"f0 max (inside disc) = {f0.max():.3f},  f1 min (inside disc) = {f1.min():.3f}")
+\end{lstlisting}
+The localised effect is unmistakable: $f_0$ peaks inside the disc where
+the rate is active, while $f_1$ exhibits a relative depression in the
+same region.
+
+% ============================================================
+\section{Implementation notes}
+% ============================================================
+
+\paragraph{Assembly scaffolding.}
+All five assembly variants (base + 3 FMM, plus the symmetric companions)
+delegate to two private helpers in
+\code{nonlocalpde.fe.\_assembly\_core}:
+\code{assemble\_single\_loop} for mass-style operators
+($\int \varphi_i \varphi_j$) and \code{assemble\_pairwise} for
+double-element operators ($\iint \varphi_i\, K\, \varphi_j$). The FMM
+variants only differ in their \texttt{far\_field\_strategy}
+(\texttt{"centroid"} vs \texttt{"precomputed"}). This refactor cut the
+assembly codebase from $\sim$2000 lines of duplicated double-loops to
+$\sim$700 lines of shared scaffolding.
+
+\paragraph{Strang transition step.}
+The block transition matrix produced by
+\code{assemble\_transition\_matrix} has the form $T = \Lambda \otimes \MM$,
+but the weak form gives $(\II \otimes \MM)\, \dot u = (\Lambda \otimes \MM)\, u$,
+so the mass matrix cancels on both sides. The Strang transition substep
+therefore applies the small $m \times m$ exponential
+$\exp(\Delta t / 2 \cdot \Lambda)$ blockwise to each DOF -- not
+$\exp(\Delta t\, T)$, which would be mathematically incorrect.
+
+\paragraph{Backward-Euler factorisation.}
+$(\MM - \Delta t\, \AA)\, u^{n+1} = \MM\, u^n$ is solved via an
+\code{scipy.sparse.linalg.splu} factorisation of the system matrix in
+\code{CSC} format, computed once at setup and reused at every step.
+
+\paragraph{Testing.}
+The package ships 112 passing unit tests under \texttt{tests/}, plus
+two larger validation suites:
+\texttt{examples/validation/} (against \code{scipy} references) and
+\texttt{examples/comparison/} (against \code{scikit-fem} and
+\code{pyfmmlib}). Run the test suite via:
+\begin{lstlisting}[style=py]
+pytest tests/ -q
+\end{lstlisting}
+
+% ============================================================
+\section{Where to look next}
+% ============================================================
+\begin{itemize}[leftmargin=*, itemsep=1pt, topsep=2pt]
+    \item \texttt{examples/showcase/} -- a 10-figure capabilities tour
+          with an auto-generated markdown report
+          (\texttt{showcase\_output/SHOWCASE\_REPORT.md}).
+    \item \texttt{examples/validation/} -- four scenarios cross-checked
+          against \code{scipy} (transition dynamics, Strang convergence,
+          FMM accuracy, FEM vs ODE reference).
+    \item \texttt{examples/comparison/} -- external-library cross-checks
+          (mass matrix vs \code{scikit-fem}, FMM vs \code{pyfmmlib}).
+    \item \texttt{ARCHITECTURE.md} -- a deeper technical overview of the
+          package internals.
+\end{itemize}
+
+\end{document}
